@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Universe as Ring Magnet Magnetic Field Visualization</title>
+  <meta charset="utf-8">
+  <style>
+    body { margin: 0; }
+  </style>
+</head>
+<body>
+  <script src="https://threejs.org/build/three.js"></script>
+  <script src="https://threejs.org/examples/js/controls/OrbitControls.js"></script>
+  <script>
+    // Constants for the ring magnet
+    const r_i = 1.0;
+    const r_o = 2.0;
+    const h = 1.0;
+    const sigma = 1.0;
+
+    // Numerical implementation of complete elliptic integral of the first kind K(k)
+    function ellipticK(k) {
+      return ellipticPi(0, k);
+    }
+
+    // Numerical implementation of complete elliptic integral of the third kind Pi(n, k)
+    function ellipticPi(n, k) {
+      const nsteps = 1000;
+      const pi2 = Math.PI / 2;
+      const step = pi2 / nsteps;
+      let sum = 0;
+      for (let i = 0; i < nsteps; i++) {
+        let t = step * (i + 0.5);
+        let sin2 = Math.sin(t) ** 2;
+        let den1 = 1 - n * sin2;
+        if (den1 <= 0) den1 = 1e-10; // Avoid division by zero or negative
+        let den2 = Math.sqrt(1 - k * k * sin2);
+        sum += 1 / den1 / den2;
+      }
+      return step * sum;
+    }
+
+    // Compute H field at (r, z)
+    function getH(r, z) {
+      if (r < 0.01) {
+        // On-axis formula for Hz (from supermagnete formula, adjusted)
+        const term_o = (h + z) / Math.sqrt(r_o ** 2 + (h + z) ** 2) - z / Math.sqrt(r_o ** 2 + z ** 2);
+        const term_i = (h + z) / Math.sqrt(r_i ** 2 + (h + z) ** 2) - z / Math.sqrt(r_i ** 2 + z ** 2);
+        const Hz = (sigma / 2) * (term_o - term_i);
+        return { Hr: 0, Hz };
+      } else {
+        // Lower face at z=0, sigma positive
+        let k_i = Math.sqrt(4 * r_i * r / ((r + r_i) ** 2 + z ** 2));
+        let k_o = Math.sqrt(4 * r_o * r / ((r + r_o) ** 2 + z ** 2));
+        let n_i = ((r - r_i) ** 2) / ((r + r_i) ** 2 + z ** 2);
+        let n_o = ((r - r_o) ** 2) / ((r + r_o) ** 2 + z ** 2);
+        let K_i = ellipticK(k_i);
+        let K_o = ellipticK(k_o);
+        let Pi_i = ellipticPi(n_i, k_i);
+        let Pi_o = ellipticPi(n_o, k_o);
+        let Hr_lower = (sigma / (4 * Math.PI)) * ((z / r_i) * K_i - (z / r_o) * K_o);
+        let Hz_lower = (sigma / (4 * Math.PI)) * ((2 * r / r_i) * Pi_i - (2 * r / r_o) * Pi_o);
+
+        // Upper face at z=h, sigma negative
+        let zp = z - h;
+        let k_i_p = Math.sqrt(4 * r_i * r / ((r + r_i) ** 2 + zp ** 2));
+        let k_o_p = Math.sqrt(4 * r_o * r / ((r + r_o) ** 2 + zp ** 2));
+        let n_i_p = ((r - r_i) ** 2) / ((r + r_i) ** 2 + zp ** 2);
+        let n_o_p = ((r - r_o) ** 2) / ((r + r_o) ** 2 + zp ** 2);
+        let K_i_p = ellipticK(k_i_p);
+        let K_o_p = ellipticK(k_o_p);
+        let Pi_i_p = ellipticPi(n_i_p, k_i_p);
+        let Pi_o_p = ellipticPi(n_o_p, k_o_p);
+        let Hr_upper = -(sigma / (4 * Math.PI)) * ((zp / r_i) * K_i_p - (zp / r_o) * K_o_p);
+        let Hz_upper = -(sigma / (4 * Math.PI)) * ((2 * r / r_i) * Pi_i_p - (2 * r / r_o) * Pi_o_p);
+
+        let Hr = Hr_lower + Hr_upper;
+        let Hz = Hz_lower + Hz_upper;
+        return { Hr, Hz };
+      }
+    }
+
+    // Trace a field line in the r-z plane starting from (start_r, start_z)
+    function traceLine(start_r, start_z, numSteps, ds) {
+      let points = [];
+      let r = start_r;
+      let z = start_z;
+      points.push(new THREE.Vector2(r, z));
+      for (let i = 0; i < numSteps; i++) {
+        let field = getH(r, z);
+        let mag = Math.sqrt(field.Hr ** 2 + field.Hz ** 2);
+        if (mag < 1e-5) break;
+        let dr = ds * field.Hr / mag;
+        let dz = ds * field.Hz / mag;
+        r += dr;
+        z += dz;
+        if (r < 0) r = 0;
+        points.push(new THREE.Vector2(r, z));
+        if (r > 10 * r_o || Math.abs(z) > 10 * h) break;
+      }
+      return points;
+    }
+
+    // Scene setup
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 0, 10);
+    const renderer = new THREE.WebGLRenderer();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+
+    // Light
+    const light = new THREE.PointLight(0xffffff, 1, 100);
+    light.position.set(10, 10, 10);
+    scene.add(light);
+
+    // Magnet visualization (approximated as torus)
+    const torusGeometry = new THREE.TorusGeometry((r_i + r_o) / 2, (r_o - r_i) / 2, 16, 32);
+    const magnetMaterial = new THREE.MeshBasicMaterial({ color: 0x888888 });
+    const magnet = new THREE.Mesh(torusGeometry, magnetMaterial);
+    magnet.rotation.x = Math.PI / 2;
+    scene.add(magnet);
+
+    // Line material
+    const lineMaterial = new THREE.LineBasicMaterial({ color: 0xff0000 });
+
+    // Generate field lines and splines
+    const splines = [];
+    const n_lines = 5;
+    const n_phi = 8;
+    for (let j = 0; j < n_lines; j++) {
+      let start_r = (j + 1) / (n_lines + 1) * r_i;
+      let points2D = traceLine(start_r, -0.1, 2000, 0.02);
+      for (let k = 0; k < n_phi; k++) {
+        let phi = (k / n_phi) * 2 * Math.PI;
+        let vertices = points2D.map(p => new THREE.Vector3(p.x * Math.cos(phi), p.x * Math.sin(phi), p.y));
+        let geometry = new THREE.BufferGeometry().setFromPoints(vertices);
+        let line = new THREE.Line(geometry, lineMaterial);
+        scene.add(line);
+        let spline = new THREE.CatmullRomCurve3(vertices);
+        splines.push(spline);
+      }
+    }
+
+    // Galaxies as particles (small spheres)
+    const particleMaterial = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+    const particles = [];
+    const numGalaxiesPerLine = 3;
+    for (let spline of splines) {
+      for (let m = 0; m < numGalaxiesPerLine; m++) {
+        let mesh = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), particleMaterial);
+        scene.add(mesh);
+        particles.push({ mesh, spline, offset: Math.random() });
+      }
+    }
+
+    // Animation loop
+    let time = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      time += 0.01; // Control speed
+      for (let p of particles) {
+        let t = (time * 0.2 + p.offset) % 1;
+        p.mesh.position.copy(p.spline.getPointAt(t));
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
